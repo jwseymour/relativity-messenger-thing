@@ -1,0 +1,429 @@
+:root {
+  --bg: #0b0d12;
+  --panel: rgba(16, 19, 27, 0.92);
+  --line: #262b38;
+  --text: #e8eaf0;
+  --dim: #9097a8;
+  --accent: #7fb2ff;
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+.app {
+  display: grid;
+  grid-template-columns: 1fr 340px;
+  height: 100%;
+  position: relative;
+}
+
+.map {
+  position: relative;
+  min-height: 0;
+}
+
+.map-base,
+.map-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.map-overlay {
+  pointer-events: none;
+}
+
+.hud {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  max-width: 330px;
+  max-height: calc(100% - 24px);
+  overflow-y: auto;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.clock {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.label {
+  color: var(--dim);
+  font-size: 12px;
+}
+
+.value {
+  font: 600 22px ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.readout {
+  color: var(--dim);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+button {
+  font: inherit;
+  font-size: 12px;
+  color: var(--text);
+  background: #1a1e2a;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 5px 9px;
+  cursor: pointer;
+}
+
+button:hover {
+  border-color: #3a4256;
+}
+
+button.on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #08101f;
+}
+
+.side {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: #10131b;
+  border-left: 1px solid var(--line);
+}
+
+.tabs {
+  display: flex;
+  gap: 6px;
+  padding: 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.chat {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.compare {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.compare-cols {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.compare-col {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.compare-head {
+  font-weight: 600;
+  font-size: 12px;
+}
+
+.compare-msg {
+  padding: 6px 8px;
+  background: #1a1e2a;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.compare-msg.differs {
+  border-color: #ffb86b;
+  background: #2a2216;
+}
+
+.spacetime {
+  background: radial-gradient(circle at 50% 30%, #141926, #0b0d12 70%);
+}
+
+.spacetime canvas {
+  cursor: grab;
+  touch-action: none;
+}
+
+.spacetime-controls {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.chat-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.hint {
+  color: var(--dim);
+  margin: 0;
+}
+
+.msg {
+  align-self: flex-start;
+  max-width: 92%;
+  padding: 8px 10px;
+  background: #1a1e2a;
+  border-radius: 10px;
+}
+
+.msg.own {
+  align-self: flex-end;
+  background: #1f3152;
+}
+
+.msg-from {
+  font-weight: 600;
+  font-size: 12px;
+}
+
+.msg-text {
+  overflow-wrap: anywhere;
+}
+
+.msg-meta {
+  color: var(--dim);
+  font-size: 11px;
+  margin-top: 3px;
+  font-variant-numeric: tabular-nums;
+}
+
+.msg-crossed {
+  margin-top: 4px;
+  font-size: 11px;
+  color: #ffb86b;
+}
+
+.chat-form {
+  display: flex;
+  gap: 8px;
+  padding: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.chat-form input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  color: var(--text);
+  background: #1a1e2a;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 8px 10px;
+}
+
+@media (max-width: 760px) {
+  .app {
+    grid-template-columns: 1fr;
+    grid-template-rows: 1fr 42%;
+  }
+
+  .side {
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+
+  .hud {
+    max-width: calc(100% - 24px);
+  }
+}
+
+.landing {
+  min-height: 100%;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+}
+
+.card {
+  width: min(440px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px;
+  background: #10131b;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.card h1 {
+  margin: 0;
+  font-size: 22px;
+}
+
+.card label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--dim);
+  font-size: 12px;
+}
+
+.card input {
+  font: inherit;
+  font-size: 16px;
+  color: var(--text);
+  background: #1a1e2a;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 8px 10px;
+}
+
+.card button {
+  font-size: 14px;
+  padding: 8px 12px;
+}
+
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #08101f;
+  font-weight: 600;
+}
+
+.warn {
+  color: #ffb86b;
+}
+
+.invite {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.invite img {
+  border-radius: 6px;
+}
+
+.link {
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.flash {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  pointer-events: none;
+  background: #ffffff;
+  animation: flash 0.9s ease-out forwards;
+}
+
+@keyframes flash {
+  from {
+    opacity: 0.85;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .flash {
+    animation-duration: 0.2s;
+  }
+}
+
+.msg.typing {
+  background: transparent;
+  border: 1px dashed var(--line);
+}
+
+.encounters {
+  padding: 8px;
+  border: 1px solid #3a4256;
+  border-radius: 8px;
+}
+
+.encounters .readout {
+  color: var(--text);
+}
+
+.puzzle {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid #3a4256;
+  border-radius: 8px;
+}
+
+.puzzle .value {
+  font-size: 18px;
+}
+
+.puzzle.won {
+  border-color: #5ad1a0;
+}
+
+.puzzle.lost {
+  border-color: #ff8a7a;
+}
+
+.file {
+  font-size: 12px;
+  color: var(--dim);
+}
+
+.story {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--dim);
+  font-size: 12px;
+}
