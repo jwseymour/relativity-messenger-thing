@@ -1,6 +1,6 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { extname, join, normalize, resolve } from "node:path";
+import { dirname, extname, join, normalize, resolve } from "node:path";
 import { WebSocketServer, type WebSocket } from "ws";
 import {
   DEFAULT_C,
@@ -42,6 +42,44 @@ interface Room {
 
 const rooms = new Map<string, Room>();
 
+// Rooms are saved to disk so a restart in the middle of a demo doesn't wipe everyone's paths.
+const DATA_FILE = resolve(process.env.DATA_FILE ?? "data/rooms.json");
+/** Rooms older than this are not restored. */
+const KEEP_FOR = 24 * 3600 * 1000;
+let unsaved = false;
+
+function loadRooms(): void {
+  if (!existsSync(DATA_FILE)) return;
+  try {
+    const saved = JSON.parse(readFileSync(DATA_FILE, "utf8")) as Record<string, Pick<Room, "epoch" | "world" | "people">>;
+    for (const [name, room] of Object.entries(saved)) {
+      if (Date.now() - room.epoch > KEEP_FOR) continue;
+      rooms.set(name, { ...room, sockets: new Map(), trackerPosts: new Map() });
+    }
+    console.log(`Restored ${rooms.size} room(s) from ${DATA_FILE}`);
+  } catch (err) {
+    console.warn(`Could not read ${DATA_FILE}; starting with no rooms.`, err);
+  }
+}
+
+function saveRooms(): void {
+  if (!unsaved) return;
+  unsaved = false;
+  const out: Record<string, unknown> = {};
+  for (const [name, room] of rooms) out[name] = { epoch: room.epoch, world: room.world, people: room.people };
+  try {
+    mkdirSync(dirname(DATA_FILE), { recursive: true });
+    // Write beside the file and rename, so a crash mid-write can't leave half a file.
+    writeFileSync(`${DATA_FILE}.tmp`, JSON.stringify(out));
+    renameSync(`${DATA_FILE}.tmp`, DATA_FILE);
+  } catch (err) {
+    console.warn(`Could not save rooms to ${DATA_FILE}`, err);
+  }
+}
+
+loadRooms();
+setInterval(saveRooms, 3000);
+
 function roomTime(room: Room): number {
   return (Date.now() - room.epoch) / 1000;
 }
@@ -67,6 +105,8 @@ function send(socket: WebSocket, message: ServerMessage): void {
 }
 
 function broadcast(room: Room, message: ServerMessage): void {
+  // Everything that changes a room is broadcast, so this is also where saving is triggered.
+  unsaved = true;
   const text = JSON.stringify(message);
   for (const socket of room.sockets.keys()) {
     if (socket.readyState === socket.OPEN) socket.send(text);
