@@ -18,7 +18,7 @@ const REPORT_EVERY = 0.25;
 /** GPS fixes less accurate than this many metres are ignored. */
 const WORST_ACCURACY = 50;
 
-export type Status = "connecting" | "joined" | "closed";
+export type Status = "connecting" | "joined" | "reconnecting" | "closed";
 
 /**
  * This person's id. Normally kept per tab; when a tracker app is posting
@@ -50,7 +50,10 @@ export class LiveSession implements Scene {
   speed = 5.4;
   gpsError = "";
 
-  private socket: WebSocket;
+  private socket!: WebSocket;
+  private closing = false;
+  private retries = 0;
+  private join: { room: string; name: string; c: number | undefined };
   private epoch = 0;
   /** Room time minus local monotonic time, in seconds. */
   private offset = 0;
@@ -66,16 +69,28 @@ export class LiveSession implements Scene {
    */
   constructor(room: string, name: string, c: number | undefined, private start: Vec | null) {
     this.me = ownId(start === null);
-    const scheme = location.protocol === "https:" ? "wss" : "ws";
-    this.socket = new WebSocket(`${scheme}://${location.host}/ws`);
-    this.socket.onopen = () => {
-      this.send({ type: "join", room, id: this.me, name, c });
-      this.ping();
-    };
-    this.socket.onmessage = (e) => this.receive(JSON.parse(String(e.data)) as ServerMessage);
-    this.socket.onclose = () => (this.status = "closed");
+    this.join = { room, name, c };
+    this.connect();
     this.timers.push(window.setInterval(() => this.ping(), 5000));
     this.timers.push(window.setInterval(() => this.walk(), REPORT_EVERY * 1000));
+  }
+
+  /** Open the connection, and reopen it if it drops (phones drop it whenever the screen locks). */
+  private connect(): void {
+    const scheme = location.protocol === "https:" ? "wss" : "ws";
+    const socket = new WebSocket(`${scheme}://${location.host}/ws`);
+    this.socket = socket;
+    socket.onopen = () => {
+      this.send({ type: "join", id: this.me, ...this.join });
+      this.ping();
+    };
+    socket.onmessage = (e) => this.receive(JSON.parse(String(e.data)) as ServerMessage);
+    socket.onclose = () => {
+      if (this.closing || this.socket !== socket) return;
+      this.status = this.status === "connecting" && this.retries > 4 ? "closed" : "reconnecting";
+      const wait = Math.min(5000, 500 * 2 ** this.retries++);
+      this.timers.push(window.setTimeout(() => this.connect(), wait));
+    };
   }
 
   /** Room time as this client displays it. */
@@ -155,6 +170,7 @@ export class LiveSession implements Scene {
   }
 
   close(): void {
+    this.closing = true;
     this.stopGps();
     for (const t of this.timers) clearInterval(t);
     this.socket.close();
@@ -196,6 +212,7 @@ export class LiveSession implements Scene {
       this.people = msg.people;
       if (this.bestRoundTrip === Infinity) this.offset = msg.now - performance.now() / 1000;
       this.status = "joined";
+      this.retries = 0;
       const mine = this.world.lines[this.me];
       if (mine && mine.samples.length > 0) {
         // Rejoining: carry on from where the server last had us.

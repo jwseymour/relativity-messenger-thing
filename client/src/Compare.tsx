@@ -1,52 +1,72 @@
 import { useState } from "react";
 import { receivedBy, type ReceivedEvent } from "../../core";
 import { clockOf, type Scene } from "./scene";
+import { Segmented } from "./ui";
 
 interface Props {
   scene: Scene;
+  /** Whose history is on the left. */
+  me: string;
   /** Current map time. */
   t: number;
+  /** Who to compare with, when the screen decides rather than the viewer. */
+  pick?: string | null;
 }
 
-/** Ids of messages that appear in a different relative order in the two lists. */
+/**
+ * Ids of the messages that are out of place between the two lists: the
+ * fewest that would have to move for both people to agree on the order.
+ * (Everything not in the longest run the two orders have in common.)
+ */
 function disagreements(a: ReceivedEvent[], b: ReceivedEvent[]): Set<string> {
-  const placeInB = new Map(b.map((r, i) => [r.event.id, i]));
-  const shared = a.filter((r) => placeInB.has(r.event.id));
-  const out = new Set<string>();
-  for (let i = 0; i < shared.length; i++) {
-    for (let j = i + 1; j < shared.length; j++) {
-      const first = shared[i]!.event.id;
-      const second = shared[j]!.event.id;
-      if (placeInB.get(first)! > placeInB.get(second)!) {
-        out.add(first);
-        out.add(second);
-      }
+  const inB = new Set(b.map((r) => r.event.id));
+  const inA = new Set(a.map((r) => r.event.id));
+  const x = a.map((r) => r.event.id).filter((id) => inB.has(id));
+  const y = b.map((r) => r.event.id).filter((id) => inA.has(id));
+  // Longest common subsequence, by the usual table.
+  const table = Array.from({ length: x.length + 1 }, () => new Array<number>(y.length + 1).fill(0));
+  for (let i = x.length - 1; i >= 0; i--) {
+    for (let j = y.length - 1; j >= 0; j--) {
+      table[i]![j] = x[i] === y[j] ? table[i + 1]![j + 1]! + 1 : Math.max(table[i + 1]![j]!, table[i]![j + 1]!);
     }
+  }
+  const out = new Set(x);
+  for (let i = 0, j = 0; i < x.length && j < y.length; ) {
+    if (x[i] === y[j]) {
+      out.delete(x[i]!);
+      i++;
+      j++;
+    } else if (table[i + 1]![j]! >= table[i]![j + 1]!) i++;
+    else j++;
   }
   return out;
 }
 
 /** Two people's transcripts side by side, each in the order that person received them. */
-export function Compare({ scene, t }: Props) {
-  const others = Object.keys(scene.people).filter((id) => id !== scene.me && scene.world.lines[id]);
-  const [picked, setOther] = useState<string | null>(null);
-  const other = picked && others.includes(picked) ? picked : (others[0] ?? scene.me);
+export function Compare({ scene, me, t, pick }: Props) {
+  const others = Object.keys(scene.people).filter((id) => id !== me && scene.world.lines[id]?.samples.length);
+  const [chosen, setChosen] = useState<string | null>(null);
+  const wanted = pick ?? chosen;
+  const other = wanted && others.includes(wanted) ? wanted : others[0];
+  if (!other) return <div className="compare"><p className="note">Nobody else is here to compare with yet.</p></div>;
+
   const history = (id: string) =>
     receivedBy(scene.world, scene.world.lines[id]!, t).filter((r) => r.event.kind === "message");
-  const mine = history(scene.me);
+  const mine = history(me);
   const theirs = history(other);
   const differ = disagreements(mine, theirs);
+  const nameOf = (id: string) => scene.people[id]?.name ?? id;
 
   const column = (id: string, list: ReceivedEvent[]) => (
     <div className="compare-col">
       <div className="compare-head" style={{ color: scene.people[id]?.color }}>
-        {id === scene.me ? "Your history" : `${scene.people[id]?.name}'s history`}
+        {id === me && !scene.selfLabel ? "You" : nameOf(id)}
       </div>
-      {list.length === 0 && <p className="hint">Nothing received yet.</p>}
+      {list.length === 0 && <p className="note">Nothing received yet.</p>}
       {list.map((r) => (
         <div key={r.event.id} className={differ.has(r.event.id) ? "compare-msg differs" : "compare-msg"}>
-          <span style={{ color: scene.people[r.event.emitter]?.color }}>
-            {scene.people[r.event.emitter]?.name ?? r.event.emitter}
+          <span className="who" style={{ color: scene.people[r.event.emitter]?.color }}>
+            {nameOf(r.event.emitter)}
           </span>{" "}
           {String(r.event.payload)}
           <div className="msg-meta">{clockOf(scene, id, r.receivedTau)}</div>
@@ -57,20 +77,19 @@ export function Compare({ scene, t }: Props) {
 
   return (
     <div className="compare">
-      <div className="row" role="group" aria-label="Compare with">
-        {others.map((id) => (
-          <button key={id} className={other === id ? "on" : ""} onClick={() => setOther(id)}>
-            {scene.people[id]?.name}
-          </button>
-        ))}
-      </div>
-      <p className="hint">
+      <Segmented
+        label="Compare with"
+        value={other}
+        onChange={setChosen}
+        options={others.map((id) => ({ value: id, label: nameOf(id) }))}
+      />
+      <p className={differ.size > 0 ? "note strong" : "note"}>
         {differ.size > 0
-          ? "Highlighted messages arrived in a different order for each of you. Both orders are correct."
-          : "So far you both received the shared messages in the same order."}
+          ? "Outlined messages are in a different place in each history. Both orders are correct."
+          : "So far these two have received their shared messages in the same order."}
       </p>
       <div className="compare-cols">
-        {column(scene.me, mine)}
+        {column(me, mine)}
         {column(other, theirs)}
       </div>
     </div>

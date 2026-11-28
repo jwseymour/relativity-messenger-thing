@@ -151,3 +151,97 @@ export function stepDemo(demo: Demo, seconds: number): void {
 export function sayInDemo(demo: Demo, text: string): void {
   emit(demo.world, demo.me, demo.t, "message", text);
 }
+
+/** One step of the guided tour: what to look at, through whose eyes, and what it shows. */
+export interface Chapter {
+  /** Map time at which the chapter begins. */
+  t: number;
+  title: string;
+  text: string;
+  pov: string;
+  view: "mine" | "restFrame" | "spacetime";
+  /** Show the two-transcript comparison against this person. */
+  compareWith?: string;
+}
+
+export const CHAPTERS: Chapter[] = [
+  {
+    t: 0,
+    title: "Two invitations",
+    text: "Ada, in the centre, and Dev, two kilometres west, each invite everyone to lunch, two seconds apart. Light crosses Cambridge at 20 mph, so each message is a slowly growing ring.",
+    pov: "ada",
+    view: "restFrame",
+  },
+  {
+    t: 42,
+    title: "Setting off",
+    text: "Ben leaves on a 17 mph round trip. Cat rides east at 18 mph. Dev sends Cat an essay reminder, which chases her at 20.",
+    pov: "ada",
+    view: "restFrame",
+  },
+  {
+    t: 95,
+    title: "Eve's side of town",
+    text: "This is all Eve can see. She has heard Dev's invitation but not Ada's, and she sees everyone where they were when their light left them, not where they are.",
+    pov: "eve",
+    view: "mine",
+  },
+  {
+    t: 190,
+    title: "Who asked first?",
+    text: "Eve heard Dev, then Ada. Ben heard Ada, then Dev. Neither is mistaken: the invitations crossed in flight, so there is no single true order.",
+    pov: "eve",
+    view: "restFrame",
+    compareWith: "ben",
+  },
+  {
+    t: 245,
+    title: "Outrunning a message",
+    text: "Dev's reminder has been gaining on Cat at only 2 mph. Standing still she would have had it by about 12:05:40. She can delay it, but never escape it.",
+    pov: "cat",
+    view: "restFrame",
+  },
+  {
+    t: 305,
+    title: "The same story in space-time",
+    text: "The map lies flat and time runs upwards. Each message spreads as a cone, and reaches a person where the cone meets their path. The paths that lean belong to Ben and Cat, the two who moved.",
+    pov: "ada",
+    view: "spacetime",
+  },
+  {
+    t: 395,
+    title: "Ben heads home",
+    text: "From Ada's position, Ben is racing towards her. His messages arrive bunched up and blue-shifted. On the way out they were stretched and red.",
+    pov: "ada",
+    view: "mine",
+  },
+  {
+    t: 445,
+    title: "The twin paradox",
+    text: "Ben is back beside Ada, and his clock is more than three minutes behind hers. Neither clock is wrong. He took a shorter path through time.",
+    pov: "ada",
+    view: "mine",
+  },
+  {
+    t: 520,
+    title: "Caught at last",
+    text: "Cat stopped riding at 12:04:31. The reminder sent at 12:00:40 finally reaches her around 12:09:12, after eight and a half minutes in flight.",
+    pov: "cat",
+    view: "mine",
+  },
+];
+
+export function chapterAt(t: number): number {
+  let index = 0;
+  CHAPTERS.forEach((ch, i) => {
+    if (t >= ch.t) index = i;
+  });
+  return index;
+}
+
+/** A fresh demo played forward to map time `t`. The story is deterministic, so this is how seeking works. */
+export function demoAt(t: number): Demo {
+  const demo = createDemo();
+  for (let now = 0; now + 0.25 <= t; now += 0.25) stepDemo(demo, 0.25);
+  return demo;
+}

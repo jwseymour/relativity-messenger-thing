@@ -1,30 +1,29 @@
 import type { Observation } from "../../core";
 import { clockOf, type Scene } from "./scene";
+import { duration } from "./ui";
 
-/** Two people count as side by side within this many metres. */
-const NEARBY = 20;
+/** Two people count as side by side when light crosses the gap between them in under this many seconds. */
+const NEARBY = 1.5;
 
-function duration(seconds: number): string {
-  const s = Math.round(Math.abs(seconds));
-  return s >= 60 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${s} s`;
-}
-
-/** When you are next to someone, compare clocks: the twin paradox readout. */
+/** When the viewer is next to someone, compare clocks: the twin paradox readout. */
 export function Encounters({ scene, obs }: { scene: Scene; obs: Observation }) {
-  const near = obs.others.filter((o) => Math.hypot(o.pos.x - obs.pos.x, o.pos.y - obs.pos.y) < NEARBY);
+  const { c } = scene.world;
+  const apart = (o: { pos: { x: number; y: number } }) => Math.hypot(o.pos.x - obs.pos.x, o.pos.y - obs.pos.y);
+  const near = obs.others.filter((o) => apart(o) < NEARBY * c);
   if (near.length === 0) return null;
+  const mine = scene.selfLabel ? `${scene.selfLabel}'s clock` : "Your clock";
   return (
-    <div className="encounters">
+    <div className="callout">
       {near.map((o) => {
         // Difference between the two clocks as times of day.
-        const gap = scene.clockBase(scene.me) + obs.tau - (scene.clockBase(o.id) + o.tau);
-        const mine = scene.selfLabel ? `${scene.selfLabel}'s` : "Yours";
+        // Their clock is seen slightly late; add back the moment the light took to cross.
+        const theirs = o.tau + apart(o) / c;
+        const gap = scene.clockBase(obs.id) + obs.tau - (scene.clockBase(o.id) + theirs);
+        const name = scene.people[o.id]?.name ?? o.id;
         return (
-          <div key={o.id} className="readout">
-            Next to {scene.people[o.id]?.name ?? o.id}: their clock reads {clockOf(scene, o.id, o.tau)}.{" "}
-            {Math.abs(gap) < 1
-              ? "Your clocks agree."
-              : `${mine} is ${duration(gap)} ${gap > 0 ? "ahead" : "behind"}.`}
+          <div key={o.id}>
+            <strong>Side by side with {name}.</strong> Their clock reads {clockOf(scene, o.id, theirs)}.{" "}
+            {Math.abs(gap) < 2 ? "The two clocks agree." : `${mine} is ${duration(gap)} ${gap > 0 ? "ahead" : "behind"}.`}
           </div>
         );
       })}

@@ -1,207 +1,175 @@
-import { useEffect, useRef, useState } from "react";
-import { gamma, observe, toMetres, type Observation } from "../../core";
+import { useRef, useState } from "react";
+import { gamma, observe } from "../../core";
 import { Encounters } from "./Encounters";
-import { Side } from "./Side";
-import { SpaceTime } from "./SpaceTime";
-import { MapView, type ViewMode } from "./MapView";
+import { MapView } from "./MapView";
+import { PUZZLES, type Outcome } from "./puzzles";
 import { clockOf, formatClock } from "./scene";
-import {
-  PLAYER,
-  addRide,
-  createSim,
-  playerSpeed,
-  sendMessage,
-  sendTyping,
-  setSpeed,
-  setTarget,
-  step,
-} from "./sim";
+import { Side } from "./Side";
+import { PLAYER, addRide, createSim, playerSpeed, sendMessage, sendTyping, setSpeed, setTarget, step } from "./sim";
+import { SpaceTime } from "./SpaceTime";
+import { Clock, Field, MPH, Panel, Segmented, ViewSwitch, type AnyView } from "./ui";
+import { useTicker } from "./useTicker";
 
-const MPH = 0.44704;
 const SPEEDS = [
-  { label: "Walk", mph: 3 },
-  { label: "Cycle", mph: 12 },
-  { label: "Sprint", mph: 17 },
-  { label: "Flat out", mph: 19.5 },
+  { value: 3, label: "Walk 3" },
+  { value: 12, label: "Cycle 12" },
+  { value: 17, label: "Sprint 17" },
+  { value: 19.5, label: "Flat out 19.5" },
 ];
-const RATES = [0, 1, 4, 16];
 
-/** Gelato run: where it has to go, and how long it lasts on the carrier's own clock. */
-const LAB = toMetres(52.2109, 0.0917);
-const MELT = 240;
-const DOORSTEP = 30;
-
-interface Gelato {
-  state: "carrying" | "delivered" | "melted";
-  /** Player's clock and the map clock at the start, and at the end once finished. */
-  startTau: number;
-  startT: number;
-  endTau?: number;
-  endT?: number;
-  /** Metres short of the door when it melted. */
-  short?: number;
+interface Running {
+  id: string;
+  start: { tau: number; t: number };
+  outcome: Outcome | null;
 }
 
-function minutes(seconds: number): string {
-  const s = Math.max(0, Math.round(seconds));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
-}
-
+/** A one-player Cambridge with scripted characters. Time is the player's own, so the world speeds up when they move. */
 export function Solo({ onLeave }: { onLeave: () => void }) {
   const sim = useRef(createSim()).current;
-  const [obs, setObs] = useState<Observation>(() => observe(sim.world, PLAYER, sim.t));
-  const [view, setView] = useState<ViewMode | "spacetime">("mine");
+  const [view, setView] = useState<AnyView>("mine");
   const [rate, setRate] = useState(1);
-  const [gelato, setGelato] = useState<Gelato | null>(null);
+  const [puzzle, setPuzzle] = useState<Running | null>(null);
+  const [tips, setTips] = useState(true);
   const [rideNote, setRideNote] = useState("");
-  const rateRef = useRef(rate);
-  rateRef.current = rate;
+  const [, refresh] = useState(0);
 
-  useEffect(() => {
-    let frame = 0;
-    let before = performance.now();
-    const loop = (now: number) => {
-      // Cap the step so a background tab doesn't jump the world forward.
-      const dt = Math.min((now - before) / 1000, 0.1);
-      before = now;
-      step(sim, dt * rateRef.current);
-      setObs(observe(sim.world, PLAYER, sim.t));
-      frame = requestAnimationFrame(loop);
-    };
-    frame = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(frame);
-  }, [sim]);
+  const { obs, live } = useTicker((dt) => {
+    step(sim, dt * rate);
+    return observe(sim.world, PLAYER, sim.t);
+  });
+  if (!obs) return null;
 
-  const toLab = Math.hypot(obs.pos.x - LAB.x, obs.pos.y - LAB.y);
-  useEffect(() => {
-    if (gelato?.state !== "carrying") return;
-    if (toLab < DOORSTEP) {
-      setGelato({ ...gelato, state: "delivered", endTau: obs.tau, endT: obs.t });
-    } else if (obs.tau - gelato.startTau >= MELT) {
-      setGelato({ ...gelato, state: "melted", endTau: obs.tau, endT: obs.t, short: toLab });
-    }
-  }, [obs, gelato, toLab]);
+  const def = puzzle ? PUZZLES.find((p) => p.id === puzzle.id)! : null;
+  if (puzzle && def && !puzzle.outcome) {
+    const outcome = def.outcome(sim, obs, puzzle.start);
+    if (outcome) setPuzzle({ ...puzzle, outcome });
+  }
 
   const c = sim.world.c;
   const speed = playerSpeed(sim);
-  const g = gamma(speed, c);
 
   return (
     <div className="app">
-      {view === "spacetime" ? (
-        <SpaceTime scene={sim} obs={obs} />
-      ) : (
-        <MapView
-          scene={sim}
-          obs={obs}
-          view={view}
-          onPick={(p) => setTarget(sim, p)}
-          markers={gelato ? [{ pos: LAB, label: "Computer Lab", color: "#ffd6a5" }] : []}
-        />
-      )}
-      <div className="hud">
-        <div className="clock">
-          <span className="label">Your clock</span>
-          <span className="value">{clockOf(sim, PLAYER, obs.tau)}</span>
-        </div>
-        {view !== "mine" && (
-          <div className="clock">
-            <span className="label">Cambridge clock</span>
-            <span className="value">{formatClock(12 * 3600 + obs.t)}</span>
-          </div>
+      <div className="stage">
+        {view === "spacetime" ? (
+          <SpaceTime scene={sim} live={live} />
+        ) : (
+          <MapView
+            scene={sim}
+            live={live}
+            view={view}
+            onPick={(p) => {
+              setTarget(sim, p);
+              setTips(false);
+            }}
+            markers={puzzle && !puzzle.outcome ? def!.markers : []}
+          />
         )}
-        <div className="readout">
-          {(speed / MPH).toFixed(1)} mph · {((speed / c) * 100).toFixed(0)}% of light · world runs{" "}
-          {g.toFixed(2)}× your clock
-        </div>
-        <div className="row" role="group" aria-label="Travel speed">
-          {SPEEDS.map((s) => (
-            <button
-              key={s.label}
-              className={Math.abs(sim.speed - s.mph * MPH) < 0.01 ? "on" : ""}
-              onClick={() => setSpeed(sim, s.mph * MPH)}
-            >
-              {s.label}
-            </button>
-          ))}
-          <button onClick={() => setTarget(sim, null)}>Stop</button>
-        </div>
-        <div className="row" role="group" aria-label="Simulation rate">
-          {RATES.map((r) => (
-            <button key={r} className={rate === r ? "on" : ""} onClick={() => setRate(r)}>
-              {r === 0 ? "Pause" : `${r}×`}
-            </button>
-          ))}
-        </div>
-        <div className="row" role="group" aria-label="View">
-          <button className={view === "mine" ? "on" : ""} onClick={() => setView("mine")}>
-            What you see
-          </button>
-          <button className={view === "restFrame" ? "on" : ""} onClick={() => setView("restFrame")}>
-            Cambridge rest frame
-          </button>
-          <button className={view === "spacetime" ? "on" : ""} onClick={() => setView("spacetime")}>
-            Space-time
-          </button>
-        </div>
-        <div className="readout">Light travels at 20 mph. Click the map to move.</div>
-        <Encounters scene={sim} obs={obs} />
-        {!gelato && (
-          <div className="puzzle">
-            <div className="readout">
-              Gelato run: carry a gelato to the Computer Lab. It melts after 4 minutes on your own clock.
-            </div>
-            <div className="row">
-              <button onClick={() => setGelato({ state: "carrying", startTau: obs.tau, startT: obs.t })}>
-                Buy a gelato
+        <Panel
+          head={
+            <>
+              <Clock label="Your clock" value={clockOf(sim, PLAYER, obs.tau)} />
+              {view !== "mine" && <Clock label="Cambridge clock" value={formatClock(12 * 3600 + obs.t)} />}
+            </>
+          }
+        >
+          <div className="note">
+            {speed > 0.05
+              ? `Moving at ${(speed / MPH).toFixed(1)} mph, ${Math.round((speed / c) * 100)}% of light speed. Cambridge is running ${gamma(speed, c).toFixed(2)}× faster than your clock.`
+              : "Standing still. Light travels at 20 mph. Click the map to travel."}
+          </div>
+          <Field label="Travel speed (mph)">
+            <Segmented
+              label="Travel speed"
+              value={Math.round((sim.speed / MPH) * 10) / 10}
+              onChange={(mph) => {
+                setSpeed(sim, mph * MPH);
+                refresh((n) => n + 1);
+              }}
+              options={SPEEDS}
+            />
+          </Field>
+          <Field label="Time">
+            <Segmented
+              label="Simulation speed"
+              value={rate}
+              onChange={setRate}
+              options={[
+                { value: 0, label: "Pause" },
+                { value: 1, label: "1×" },
+                { value: 4, label: "4×" },
+                { value: 16, label: "16×" },
+              ]}
+            />
+          </Field>
+          <ViewSwitch view={view} onChange={setView} whose="You see" />
+          <Encounters scene={sim} obs={obs} />
+
+          <Field label="Challenges">
+            {!puzzle &&
+              PUZZLES.map((p) => (
+                <div key={p.id} className="challenge">
+                  <div>
+                    <strong>{p.name}.</strong> {p.brief}
+                  </div>
+                  <button onClick={() => setPuzzle({ id: p.id, start: { tau: obs.tau, t: obs.t }, outcome: null })}>
+                    Start
+                  </button>
+                </div>
+              ))}
+            {puzzle && def && (
+              <div className={`callout ${puzzle.outcome ? (puzzle.outcome.won ? "won" : "lost") : ""}`}>
+                <strong>{def.name}.</strong> {puzzle.outcome ? puzzle.outcome.text : def.status(sim, obs, puzzle.start)}
+                <div className="row">
+                  <button onClick={() => setPuzzle(null)}>{puzzle.outcome ? "Done" : "Give up"}</button>
+                </div>
+              </div>
+            )}
+          </Field>
+
+          <details>
+            <summary>Add a recorded ride</summary>
+            <label className="file">
+              A GPX file joins the map as another person, starting now. Try the ones in demo-data.
+              <input
+                type="file"
+                accept=".gpx,application/gpx+xml"
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  const ok = addRide(sim, file.name.replace(/\.gpx$/i, ""), await file.text());
+                  setRideNote(ok ? `Added ${file.name}.` : `No track found in ${file.name}.`);
+                  e.target.value = "";
+                }}
+              />
+            </label>
+            {rideNote && <div className="note">{rideNote}</div>}
+          </details>
+          <button onClick={onLeave}>Back to start</button>
+        </Panel>
+
+        {tips && (
+          <div className="caption small">
+            <h2>You are in Cambridge, where light travels at 20 mph</h2>
+            <p>
+              Click the map to travel. Send a message and watch it spread as a ring. Everyone you see is where they
+              were when their light left them. Switch to <em>Rest frame</em> to see where they really are.
+            </p>
+            <div className="caption-controls">
+              <button className="primary" onClick={() => setTips(false)}>
+                Got it
               </button>
             </div>
           </div>
         )}
-        {gelato?.state === "carrying" && (
-          <div className="puzzle">
-            <div className="clock">
-              <span className="label">Gelato melts in</span>
-              <span className="value">{minutes(MELT - (obs.tau - gelato.startTau))}</span>
-            </div>
-            <div className="readout">{Math.round(toLab)} m to the Computer Lab.</div>
-          </div>
-        )}
-        {gelato && gelato.state !== "carrying" && (
-          <div className={`puzzle ${gelato.state === "delivered" ? "won" : "lost"}`}>
-            <div className="readout" style={{ color: "var(--text)" }}>
-              {gelato.state === "delivered"
-                ? `Delivered. Cambridge counted ${minutes(gelato.endT! - gelato.startT)} for the trip, but the gelato only felt ${minutes(gelato.endTau! - gelato.startTau)}.`
-                : `Melted ${Math.round(gelato.short ?? 0)} m short, after ${minutes(gelato.endT! - gelato.startT)} of Cambridge time. Go faster: your clock slows down, the distance doesn't.`}
-            </div>
-            <div className="row">
-              <button onClick={() => setGelato(null)}>Try again</button>
-            </div>
-          </div>
-        )}
-        <label className="file">
-          Add a recorded ride (GPX file){" "}
-          <input
-            type="file"
-            accept=".gpx,application/gpx+xml"
-            onChange={async (e) => {
-              const file = e.target.files?.[0];
-              if (!file) return;
-              const ok = addRide(sim, file.name.replace(/\.gpx$/i, ""), await file.text());
-              setRideNote(ok ? `Added ${file.name}. It starts now.` : `No track found in ${file.name}.`);
-              e.target.value = "";
-            }}
-          />
-        </label>
-        {rideNote && <div className="readout">{rideNote}</div>}
-        <div className="row">
-          <button onClick={onLeave}>Leave simulation</button>
-        </div>
       </div>
       <Side
         scene={sim}
         obs={obs}
-        onSend={(text) => sendMessage(sim, text)}
+        onSend={(text) => {
+          sendMessage(sim, text);
+          setTips(false);
+        }}
         onType={(draft) => sendTyping(sim, draft)}
       />
     </div>

@@ -1,14 +1,16 @@
 import QRCode from "qrcode";
 import { useEffect, useRef, useState } from "react";
-import { gamma, observe, velocityAt, type Observation, type Vec } from "../../core";
+import { gamma, observe, velocityAt, type Vec } from "../../core";
+import { dopplerColor } from "./draw";
 import { Encounters } from "./Encounters";
-import { LiveSession } from "./session";
-import { MapView, type ViewMode } from "./MapView";
+import { MapView } from "./MapView";
+import { PlanView } from "./PlanView";
 import { clockOf, formatClock } from "./scene";
+import { LiveSession } from "./session";
 import { Side } from "./Side";
 import { SpaceTime } from "./SpaceTime";
-
-const MPH = 0.44704;
+import { Clock, Field, MPH, Panel, Segmented, ViewSwitch, type AnyView } from "./ui";
+import { useTicker } from "./useTicker";
 
 export interface LiveOptions {
   room: string;
@@ -48,20 +50,21 @@ function chime(): void {
   osc.stop(audio.currentTime + 0.4);
 }
 
-export function inviteUrl(room: string, movement: LiveOptions["movement"], c: number): string {
-  const mode = movement === "seat" ? "seat" : "city";
-  return `${location.origin}/?room=${encodeURIComponent(room)}&mode=${mode}&c=${c}`;
+function inviteUrl(options: LiveOptions): string {
+  const mode = options.movement === "seat" ? "seat" : "city";
+  return `${location.origin}/?room=${encodeURIComponent(options.room)}&mode=${mode}&c=${options.c}`;
 }
 
+/** A shared room: everyone in it is a real person, placed by phone, tracker app, tapping or seat. */
 export function Live({ options, onLeave }: { options: LiveOptions; onLeave: () => void }) {
   const [session, setSession] = useState<LiveSession | null>(null);
-  const [obs, setObs] = useState<Observation | null>(null);
-  const [view, setView] = useState<ViewMode | "spacetime">("mine");
+  const [view, setView] = useState<AnyView>("mine");
   const [flash, setFlash] = useState(0);
   const [qr, setQr] = useState("");
-  const [showInvite, setShowInvite] = useState(false);
-  const [, redraw] = useState(0);
+  const [inviting, setInviting] = useState(false);
+  const [, refresh] = useState(0);
   const heard = useRef(-1);
+  const seated = options.movement === "seat";
 
   useEffect(() => {
     const s = new LiveSession(
@@ -75,62 +78,53 @@ export function Live({ options, onLeave }: { options: LiveOptions; onLeave: () =
     return () => s.close();
   }, [options]);
 
-  useEffect(() => {
-    if (!session) return;
-    let frame = 0;
-    const loop = () => {
-      const line = session.world.lines[session.me];
-      if (session.status === "joined" && line && line.samples.length > 0) {
-        setObs(observe(session.world, session.me, session.now()));
-      } else {
-        redraw((n) => n + 1);
-      }
-      frame = requestAnimationFrame(loop);
-    };
-    frame = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(frame);
-  }, [session]);
+  const { obs, live } = useTicker(() => {
+    const line = session?.world.lines[session.me];
+    if (!session || session.status === "connecting" || !line || line.samples.length === 0) return null;
+    return observe(session.world, session.me, session.now());
+  });
 
   // Flash, chime and buzz when someone else's message arrives.
   const arrived = obs
     ? obs.received.filter((r) => r.event.kind === "message" && r.event.emitter !== obs.id).length
-    : 0;
+    : -1;
   useEffect(() => {
-    if (!obs) return;
+    if (arrived < 0) return;
     if (heard.current >= 0 && arrived > heard.current) {
       setFlash((n) => n + 1);
       chime();
       navigator.vibrate?.(200);
     }
     heard.current = arrived;
-  }, [arrived, obs !== null]);
+  }, [arrived]);
 
-  const link = inviteUrl(options.room, options.movement, options.c);
+  const link = inviteUrl(options);
   useEffect(() => {
-    QRCode.toDataURL(link, { margin: 1, width: 220 }).then(setQr, () => setQr(""));
+    QRCode.toDataURL(link, { margin: 1, width: 480 }).then(setQr, () => setQr(""));
   }, [link]);
 
-  const ownLine = session?.world.lines[session.me];
   const trackerUrl = session
     ? `${location.origin}/track?room=${encodeURIComponent(options.room)}&id=${session.me}&u=${encodeURIComponent(options.name)}`
     : "";
+  const ownLine = session?.world.lines[session.me];
+
   if (!session || !obs || !ownLine) {
     return (
       <div className="landing">
         <div className="card">
-          <h1>{session?.status === "closed" ? "Connection lost" : "Joining room…"}</h1>
-          {session?.gpsError && <p className="hint">{session.gpsError}</p>}
+          <h1>{session?.status === "closed" ? "Can't reach the room server" : "Joining room…"}</h1>
+          {session?.gpsError && <p className="note warn">{session.gpsError}</p>}
           {options.movement === "gps" && !session?.gpsError && (
-            <p className="hint">Waiting for a location fix. Allow location access if asked.</p>
+            <p className="note">Waiting for a location fix. Allow location access if asked.</p>
           )}
           {options.movement === "tracker" && session?.status === "joined" && (
             <>
-              <p className="hint">
+              <p className="note">
                 Waiting for your tracker app. In OwnTracks, switch the connection to HTTP, paste this address as the
                 URL, and set monitoring to Move. You will appear here after its first report.
               </p>
-              <div className="readout link">{trackerUrl}</div>
-              <p className="hint">Anyone with this address can set your position in this room, so keep it to yourself.</p>
+              <div className="link">{trackerUrl}</div>
+              <p className="note">Anyone with this address can set your position in this room, so keep it to yourself.</p>
             </>
           )}
           <button onClick={onLeave}>Back</button>
@@ -142,90 +136,111 @@ export function Live({ options, onLeave }: { options: LiveOptions; onLeave: () =
   const c = session.world.c;
   const v = velocityAt(ownLine, obs.t);
   const speed = Math.hypot(v.x, v.y);
-  const people = Object.keys(session.world.lines).length;
+  const others = Object.keys(session.people).filter((id) => id !== session.me && session.world.lines[id]?.samples.length);
 
   return (
     <div className="app">
-      {view === "spacetime" ? (
-        <SpaceTime scene={session} obs={obs} />
-      ) : (
-        <MapView
-          scene={session}
-          obs={obs}
-          view={view}
-          centre={options.start}
-          zoom={options.movement === "seat" ? 20 : 15}
-          onPick={(p) => {
-            if (options.movement === "tap" && !session.usingGps) session.setTarget(p);
-          }}
-        />
-      )}
-      {flash > 0 && <div key={flash} className="flash" />}
-      <div className="hud">
-        <div className="clock">
-          <span className="label">Your clock</span>
-          <span className="value">{clockOf(session, session.me, obs.tau)}</span>
-        </div>
-        {view !== "mine" && (
-          <div className="clock">
-            <span className="label">Room clock</span>
-            <span className="value">{formatClock(session.roomClock(obs.t))}</span>
-          </div>
+      <div className="stage">
+        {view === "spacetime" ? (
+          <SpaceTime scene={session} live={live} />
+        ) : seated ? (
+          <PlanView scene={session} live={live} view={view} topLabel="Front of the room" />
+        ) : (
+          <MapView
+            scene={session}
+            live={live}
+            view={view}
+            centre={obs.pos}
+            zoom={15}
+            follow={options.movement !== "tap"}
+            onPick={options.movement === "tap" ? (p) => session.setTarget(p) : undefined}
+          />
         )}
-        <div className="readout">
-          Room {options.room} · {people} here · light travels at {(c / MPH).toFixed(1)} mph
-        </div>
-        <div className="readout">
-          {(speed / MPH).toFixed(1)} mph · {((speed / c) * 100).toFixed(0)}% of light · clock rate{" "}
-          {(1 / gamma(speed, c)).toFixed(2)}×
-        </div>
-        {options.movement === "tap" && (
-          <div className="row" role="group" aria-label="Travel speed">
-            {[0.15, 0.6, 0.85, 0.97].map((beta) => (
-              <button
-                key={beta}
-                className={Math.abs(session.speed - beta * c) < 1e-6 ? "on" : ""}
-                onClick={() => (session.speed = beta * c)}
-              >
-                {Math.round(beta * 100)}% of light
-              </button>
-            ))}
-            <button onClick={() => session.setTarget(null)}>Stop</button>
+        {flash > 0 && <div key={flash} className="flash" />}
+        {session.status === "reconnecting" && <div className="banner">Connection lost. Reconnecting…</div>}
+
+        <Panel
+          head={
+            <>
+              <Clock label="Your clock" value={clockOf(session, session.me, obs.tau)} />
+              {view !== "mine" && <Clock label="Room clock" value={formatClock(session.roomClock(obs.t))} />}
+            </>
+          }
+        >
+          <div className="note">
+            Room <strong>{options.room}</strong> · {others.length + 1} here · light travels at {(c / MPH).toFixed(1)} mph
+            {speed > 0.05 &&
+              ` · you: ${(speed / MPH).toFixed(1)} mph, clock running at ${(1 / gamma(speed, c)).toFixed(2)}×`}
           </div>
-        )}
-        <Encounters scene={session} obs={obs} />
-        {session.gpsError && <div className="readout warn">{session.gpsError}</div>}
-        <div className="row" role="group" aria-label="View">
-          <button className={view === "mine" ? "on" : ""} onClick={() => setView("mine")}>
-            What you see
-          </button>
-          <button className={view === "restFrame" ? "on" : ""} onClick={() => setView("restFrame")}>
-            Rest frame
-          </button>
-          <button className={view === "spacetime" ? "on" : ""} onClick={() => setView("spacetime")}>
-            Space-time
-          </button>
-        </div>
-        <div className="row">
-          <button className={showInvite ? "on" : ""} onClick={() => setShowInvite(!showInvite)}>
-            Invite
-          </button>
-          <button onClick={onLeave}>Leave room</button>
-        </div>
-        {showInvite && (
-          <div className="invite">
-            {qr && <img src={qr} alt="QR code to join this room" width={180} height={180} />}
-            <div className="readout link">{link}</div>
-            {options.movement === "tracker" && (
-              <>
-                <div className="readout">Your tracker app address:</div>
-                <div className="readout link">{trackerUrl}</div>
-              </>
-            )}
+          {options.movement === "tap" && (
+            <Field label="Travel speed (tap the map to move)">
+              <Segmented
+                label="Travel speed"
+                value={Math.round((session.speed / c) * 100)}
+                onChange={(percent) => {
+                  session.speed = (percent / 100) * c;
+                  refresh((n) => n + 1);
+                }}
+                options={[15, 60, 85, 97].map((p) => ({ value: p, label: `${p}% of light` }))}
+              />
+            </Field>
+          )}
+          {session.gpsError && <div className="note warn">{session.gpsError}</div>}
+          <ViewSwitch view={view} onChange={setView} whose="You see" />
+          <Encounters scene={session} obs={obs} />
+          <Field label="People">
+            {others.length === 0 && <div className="note">Nobody else yet. Invite someone.</div>}
+            <ul className="people">
+              {others.map((id) => {
+                const seen = obs.others.find((o) => o.id === id);
+                return (
+                  <li key={id}>
+                    <span className="swatch" style={{ background: session.people[id]?.color }} />
+                    <span className="who">{session.people[id]?.name}</span>
+                    <span className="note" style={seen ? { color: dopplerColor(seen.doppler) } : undefined}>
+                      {seen ? `seen as of ${Math.round(obs.t - seen.emittedAt)} s ago` : "their light hasn't reached you"}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          </Field>
+          <div className="row">
+            <button className="primary" onClick={() => setInviting(true)}>
+              Invite
+            </button>
+            <button onClick={onLeave}>Leave room</button>
+          </div>
+        </Panel>
+
+        {inviting && (
+          <div className="modal" role="dialog" aria-label="Invite people" onClick={() => setInviting(false)}>
+            <div className="card" onClick={(e) => e.stopPropagation()}>
+              <h1>Join room {options.room}</h1>
+              {qr && <img className="qr" src={qr} alt="QR code to join this room" />}
+              <div className="link">{link}</div>
+              {options.movement === "tracker" && (
+                <>
+                  <p className="note">Your own tracker app address (keep it private):</p>
+                  <div className="link">{trackerUrl}</div>
+                </>
+              )}
+              <button onClick={() => setInviting(false)}>Close</button>
+            </div>
           </div>
         )}
       </div>
-      <Side scene={session} obs={obs} onSend={(text) => session.say(text)} onType={(draft) => session.typing(draft)} />
+      <Side
+        scene={session}
+        obs={obs}
+        onSend={(text) => session.say(text)}
+        onType={(draft) => session.typing(draft)}
+        emptyHint={
+          seated
+            ? "Nothing has reached your seat yet. Your screen will flash when a message arrives."
+            : "Nothing has reached you yet. Send a message and watch it spread."
+        }
+      />
     </div>
   );
 }

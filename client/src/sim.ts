@@ -131,7 +131,7 @@ export function createSim(c: number = DEFAULT_C): Sim {
     me: PLAYER,
     clockBase: () => 11 * 3600,
     t: 0,
-    speed: 5.4,
+    speed: 12 * 0.44704,
     target: null,
     characters,
     people,
