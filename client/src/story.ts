@@ -209,9 +209,9 @@ export const CHAPTERS: Chapter[] = [
     view: "spacetime",
   },
   {
-    t: 395,
+    t: 408,
     title: "Ben heads home",
-    text: "From Ada's position, Ben is racing towards her. His messages arrive bunched up and blue-shifted. On the way out they were stretched and red.",
+    text: "Ada has only just seen Ben turn round, three minutes after he did it. His whole ride home now reaches her squeezed into half a minute, blue-shifted. On the way out he looked slow and red.",
     pov: "ada",
     view: "mine",
   },

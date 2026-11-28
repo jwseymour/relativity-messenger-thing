@@ -30,7 +30,10 @@ export function App() {
   const params = new URLSearchParams(location.search);
   const invited = params.get("room");
   const invitedC = Number(params.get("c"));
-  const [screen, setScreen] = useState<"landing" | "solo" | "demo" | "live">("landing");
+  // Links can open straight into a mode: ?demo, ?demo=305 (seconds into the story), ?demo=305&pause, ?solo.
+  const [screen, setScreen] = useState<"landing" | "solo" | "demo" | "live">(
+    params.has("demo") ? "demo" : params.has("solo") ? "solo" : "landing",
+  );
   const [options, setOptions] = useState<LiveOptions | null>(null);
   const [joining, setJoining] = useState(invited !== null);
   const [name, setName] = useState("");
@@ -41,7 +44,9 @@ export function App() {
 
   const home = () => setScreen("landing");
   if (screen === "solo") return <Solo onLeave={home} />;
-  if (screen === "demo") return <Demo onLeave={home} />;
+  if (screen === "demo") {
+    return <Demo onLeave={home} startAt={Number(params.get("demo")) || 0} paused={params.has("pause")} />;
+  }
   if (screen === "live" && options) return <Live options={options} onLeave={home} />;
 
   const join = () => {

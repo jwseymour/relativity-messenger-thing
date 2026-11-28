@@ -13,9 +13,9 @@ import { useTicker } from "./useTicker";
 const CENTRE = toMetres(52.2055, 0.117);
 
 /** A scripted five-person story that plays by itself, with a guided tour through any one person's eyes. */
-export function Demo({ onLeave }: { onLeave: () => void }) {
-  const demo = useRef(demoAt(0));
-  const [rate, setRate] = useState(4);
+export function Demo({ onLeave, startAt = 0, paused = false }: { onLeave: () => void; startAt?: number; paused?: boolean }) {
+  const demo = useRef(demoAt(startAt));
+  const [rate, setRate] = useState(paused ? 0 : 4);
   const [guided, setGuided] = useState(true);
   const [view, setView] = useState<AnyView>(CHAPTERS[0]!.view);
   const [tab, setTab] = useState<SideTab>("chat");
